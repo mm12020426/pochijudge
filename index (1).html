@@ -1,0 +1,1049 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ポチジャッジ 〜ポチる前診断〜</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700;900&family=M+PLUS+Rounded+1c:wght@800&display=swap" rel="stylesheet">
+
+  <script>
+    tailwind.config = {
+      theme: { extend: { fontFamily: { sans: ['"Noto Sans JP"', 'sans-serif'] } } }
+    }
+  </script>
+
+  <style>
+    body { font-family: 'Noto Sans JP', sans-serif; background: #FDFCFB; }
+    .logo-font { font-family: 'M PLUS Rounded 1c', 'Noto Sans JP', sans-serif; font-weight: 800; }
+
+    /* スライダー */
+    .pochi-slider { -webkit-appearance:none; appearance:none; width:100%; height:6px; border-radius:9999px; outline:none; cursor:pointer; }
+    .pochi-slider::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; width:28px; height:28px; border-radius:50%; background:#f97316; border:3px solid #fff; box-shadow:0 2px 10px rgba(249,115,22,.5); cursor:pointer; transition:transform .1s; }
+    .pochi-slider::-webkit-slider-thumb:hover { transform:scale(1.2); }
+    .pochi-slider::-moz-range-thumb { width:28px; height:28px; border-radius:50%; background:#f97316; border:3px solid #fff; box-shadow:0 2px 10px rgba(249,115,22,.5); cursor:pointer; }
+
+    /* アニメーション */
+    @keyframes fadeUp  { from{opacity:0;transform:translateY(16px)} to{opacity:1;transform:translateY(0)} }
+    @keyframes stampIn { 0%{opacity:0;transform:scale(1.6) rotate(-8deg)} 55%{transform:scale(.95) rotate(2deg)} 80%{transform:scale(1.03)} 100%{opacity:1;transform:scale(1) rotate(0)} }
+    @keyframes softPing{ 0%,100%{transform:scale(1)} 50%{transform:scale(1.05)} }
+    .anim-fadeup { animation:fadeUp .32s cubic-bezier(.4,0,.2,1) both; }
+    .anim-stamp  { animation:stampIn .48s cubic-bezier(.4,0,.2,1) both; }
+    .anim-ping   { animation:softPing 1.8s ease-in-out infinite; }
+
+    /* カード */
+    .card { background:#fff; border-radius:20px; box-shadow:0 1px 3px rgba(0,0,0,.05),0 6px 24px rgba(0,0,0,.07); }
+
+    /* 選択ボタン */
+    .sel-btn { transition:all .15s ease; border:2px solid transparent; }
+    .sel-btn:hover { border-color:#fdba74; background:#fff7ed; }
+    .sel-btn.active { border-color:#f97316 !important; background:#fff7ed !important; }
+
+    /* プログレス */
+    .prog-fill { transition:width .4s cubic-bezier(.4,0,.2,1); }
+    .gauge-arc { transition:stroke-dashoffset .85s cubic-bezier(.4,0,.2,1); }
+  </style>
+</head>
+<body class="min-h-screen flex justify-center py-6 px-4">
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useEffect, useCallback, useRef } = React;
+
+/* ============================================================
+   定数
+============================================================ */
+const POCHI_IMG = "https://dl.dropboxusercontent.com/scl/fi/r8oee7si1z7ghrxykdiu2/2026-06-11-17-46-51.png?rlkey=qc5hyqyxslvhwt8t25r8v16m0";
+
+/* ---------- カテゴリー ---------- */
+const CATEGORIES = [
+  { id:'gadget',   label:'家電・ガジェット', emoji:'💻', sub:'PC・スマホ・カメラなど',     requiresCpu:true,  hasUseType:false, scoreWeights:{ utility:.35, emotion:.25, finance:.40 } },
+  { id:'fashion',  label:'服・美容',         emoji:'👗', sub:'衣類・コスメ・アクセサリ',  requiresCpu:true,  hasUseType:false, scoreWeights:{ utility:.25, emotion:.40, finance:.35 } },
+  { id:'hobby',    label:'推し活・趣味',     emoji:'🎤', sub:'グッズ・コレクション・趣味', requiresCpu:null,  hasUseType:true,  scoreWeights:{ utility:.20, emotion:.50, finance:.30 } },
+  { id:'food',     label:'外食・デリバリー', emoji:'🍽️',sub:'レストラン・テイクアウト等',  requiresCpu:false, hasUseType:false, scoreWeights:{ utility:.30, emotion:.35, finance:.35 } },
+  { id:'book',     label:'本・学習',         emoji:'📚', sub:'書籍・オンライン講座など',   requiresCpu:false, hasUseType:false, scoreWeights:{ utility:.40, emotion:.30, finance:.30 } },
+  { id:'interior', label:'インテリア・日用品',emoji:'🛋️',sub:'家具・収納・日用品など',     requiresCpu:false, hasUseType:false, scoreWeights:{ utility:.35, emotion:.25, finance:.40 } },
+];
+
+/* ---------- 用途（推し活のみ） ---------- */
+const USE_TYPES = [
+  { id:'practical', label:'実用品', icon:'⚙️', desc:'毎日・毎週使うアイテム',      requiresCpu:true  },
+  { id:'display',   label:'観賞用', icon:'✨', desc:'飾る・コレクション・推しグッズ',requiresCpu:false },
+];
+
+/* ---------- 使用頻度・年数の選択肢 ---------- */
+const WEEKLY_OPTIONS = [
+  { label:'月に1〜2回',           value:0.38 },
+  { label:'週1回',                value:1    },
+  { label:'週2〜3回',             value:2.5  },
+  { label:'週4〜5回',             value:4.5  },
+  { label:'ほぼ毎日（週6〜7回）', value:6.5  },
+  { label:'毎日複数回',           value:14   },
+];
+const YEARS_OPTIONS = [
+  { label:'半年（0.5年）', value:0.5 },
+  { label:'1年',           value:1   },
+  { label:'2年',           value:2   },
+  { label:'3年',           value:3   },
+  { label:'5年',           value:5   },
+  { label:'10年以上',      value:10  },
+];
+
+/* ============================================================
+   60問 質問データ
+   axis: 'utility' | 'emotion' | 'finance'
+   isReverse: true → スライダー値を反転してスコア計算
+============================================================ */
+const ALL_QUESTIONS = {
+
+  /* ===== 家電・ガジェット ===== */
+  gadget: [
+    { id:'g1',  axis:'utility',  isReverse:false, text:'今の生活・仕事に本当に必要なものですか？',                               hint:'なくて困っているなら高く'                                   },
+    { id:'g2',  axis:'utility',  isReverse:true,  text:'今持っている機器で代用・応用できませんか？',                             hint:'代用できるなら低く'                                          },
+    { id:'g3',  axis:'utility',  isReverse:false, text:'スペック・機能を調べ、自分のユースケースに合っていますか？',              hint:'オーバースペックなら低く'                                    },
+    { id:'g4',  axis:'utility',  isReverse:true,  text:'SNS・YouTubeのレビューで急に欲しくなっただけではないですか？',           hint:'広告・レビューで煽られたなら低く'                            },
+    { id:'g5',  axis:'utility',  isReverse:true,  text:'数ヶ月後には新モデルが出そうではないですか？',                           hint:'モデルチェンジが近いなら低く'                                },
+    { id:'g6',  axis:'emotion',  isReverse:false, text:'手に入れた後、毎日のようにワクワクしながら使う姿が想像できますか？',     hint:'具体的な使用シーンが思い浮かぶ？'                            },
+    { id:'g7',  axis:'emotion',  isReverse:false, text:'1ヶ月後・半年後もまだ使い続けているイメージがありますか？',             hint:'飽きっぽいなら低く'                                          },
+    { id:'g8',  axis:'emotion',  isReverse:true,  text:'「買ったけど使わない」機器が自宅に眠っていませんか？',                   hint:'過去に同じ失敗があるなら低く'                                },
+    { id:'g9',  axis:'finance',  isReverse:false, text:'今月の口座残高・クレカ支払い状況に余裕がありますか？',                   hint:'カツカツなら低く'                                            },
+    { id:'g10', axis:'finance',  isReverse:false, text:'修理・保証・消耗品コストを含めた総額で納得できますか？',                 hint:'ランニングコストも込みで判断して'                            },
+  ],
+
+  /* ===== 服・美容 ===== */
+  fashion: [
+    { id:'f1',  axis:'utility',  isReverse:false, text:'今のワードローブに本当に足りないアイテムですか？',                       hint:'似たものが既にあるなら低く'                                  },
+    { id:'f2',  axis:'utility',  isReverse:true,  text:'クローゼットに着ていない服・使っていないコスメが溢れていませんか？',     hint:'積みグッズがあるなら低く'                                    },
+    { id:'f3',  axis:'utility',  isReverse:false, text:'週に3回以上着る・使う頻度が現実的に想像できますか？',                   hint:'着る機会が年1回程度なら低く'                                 },
+    { id:'f4',  axis:'utility',  isReverse:true,  text:'セール・限定という言葉に釣られているだけではないですか？',               hint:'値引きがなくても欲しいなら高く'                              },
+    { id:'f5',  axis:'emotion',  isReverse:false, text:'実際に試着・テスターを使い、自分に合うと確信していますか？',             hint:'試せていないなら低め'                                        },
+    { id:'f6',  axis:'emotion',  isReverse:false, text:'購入後に自分のテンションが確実に上がるイメージがありますか？',           hint:'「なんか違う」を経験済みなら低く'                            },
+    { id:'f7',  axis:'emotion',  isReverse:true,  text:'「やせたら着よう」「いつかの特別な日に」という先延ばしはないですか？',   hint:'条件付きで買うのは危険'                                      },
+    { id:'f8',  axis:'emotion',  isReverse:true,  text:'去年と全く同じような服・コスメを買おうとしていませんか？',               hint:'同じ失敗パターンなら低く'                                    },
+    { id:'f9',  axis:'finance',  isReverse:false, text:'今月のファッション・美容費の予算内に収まりますか？',                     hint:'予算オーバーなら低く'                                        },
+    { id:'f10', axis:'finance',  isReverse:false, text:'このブランド・価格帯のものを長期間愛用できる自信がありますか？',         hint:'コスパ的に納得できるなら高く'                                },
+  ],
+
+  /* ===== 推し活・趣味（実用品と観賞用で共通） ===== */
+  hobby: [
+    { id:'h1',  axis:'emotion',  isReverse:false, text:'それを手に入れた瞬間の高揚感が今から想像できますか？',                   hint:'所有するだけで満足できる？'                                  },
+    { id:'h2',  axis:'emotion',  isReverse:false, text:'その推し・趣味への今の熱量は過去最高レベルですか？',                     hint:'冷め気味なら正直に低く'                                      },
+    { id:'h3',  axis:'emotion',  isReverse:false, text:'1ヶ月後もテンションが維持できていると思いますか？',                     hint:'移り気なジャンルなら低く'                                    },
+    { id:'h4',  axis:'emotion',  isReverse:true,  text:'「みんな持ってるから」「ライブ前の勢い」で購入を決めていませんか？',     hint:'冷静な状態でも欲しいなら高く'                                },
+    { id:'h5',  axis:'utility',  isReverse:false, text:'飾る・使う場所・収納スペースに具体的な余裕がありますか？',               hint:'置く場所がないのに買うのは禁物'                              },
+    { id:'h6',  axis:'utility',  isReverse:true,  text:'同じジャンルのグッズで未開封・未使用のものが自宅にありませんか？',       hint:'積みグッズがあるなら低く'                                    },
+    { id:'h7',  axis:'utility',  isReverse:false, text:'これは今しか手に入らない限定品・レアなアイテムですか？',                 hint:'いつでも買えるなら低く'                                      },
+    { id:'h8',  axis:'utility',  isReverse:true,  text:'SNSのトレンドやフォロワーの投稿を見て急に欲しくなっただけですか？',     hint:'自分の意志で欲しいなら高く'                                  },
+    { id:'h9',  axis:'finance',  isReverse:false, text:'推し活・趣味の月間予算内に収まりますか？',                               hint:'今月の推し活費を把握できている？'                            },
+    { id:'h10', axis:'finance',  isReverse:false, text:'これを買っても生活費・貯蓄への影響はほぼありませんか？',                 hint:'家計を圧迫するなら低く'                                      },
+  ],
+
+  /* ===== 外食・デリバリー ===== */
+  food: [
+    { id:'fo1',  axis:'utility',  isReverse:true,  text:'冷蔵庫にあるものや自炊で済ませることは不可能ですか？',                 hint:'自炊できるなら低く'                                          },
+    { id:'fo2',  axis:'utility',  isReverse:true,  text:'純粋な空腹ですか？疲労やストレスからの言い訳ではないですか？',         hint:'感情的な食欲なら低く'                                        },
+    { id:'fo3',  axis:'emotion',  isReverse:true,  text:'食後に「無駄遣いした」と罪悪感が残る可能性は高くないですか？',         hint:'後悔しそうなら低く'                                          },
+    { id:'fo4',  axis:'utility',  isReverse:true,  text:'健康やダイエットの目標から遠ざかる選択ではありませんか？',             hint:'目標を犠牲にするなら低く'                                    },
+    { id:'fo5',  axis:'emotion',  isReverse:false, text:'その金額を払ってでも本当にそれを食べたい（行きたい）ですか？',         hint:'本心から欲しいなら高く'                                      },
+    { id:'fo6',  axis:'emotion',  isReverse:true,  text:'SNSやTVで見かけて突発的に食べたくなっただけではないですか？',         hint:'広告効果なら低く'                                            },
+    { id:'fo7',  axis:'emotion',  isReverse:false, text:'今日これを我慢したら、明日後悔するレベルですか？',                     hint:'後悔するほど食べたいなら高く'                                },
+    { id:'fo8',  axis:'finance',  isReverse:false, text:'今月の外食・交際費の予算にはまだ余裕がありますか？',                   hint:'予算が残っているなら高く'                                    },
+    { id:'fo9',  axis:'finance',  isReverse:true,  text:'スーパーやコンビニなど、より安いもので代替できませんか？',             hint:'安く済ませられるなら低く'                                    },
+    { id:'fo10', axis:'emotion',  isReverse:false, text:'これを食べることで、明日の活力（メンタル回復）に確実につながりますか？',hint:'本当に必要な栄養・癒しなら高く'                              },
+  ],
+
+  /* ===== 本・学習 ===== */
+  book: [
+    { id:'b1',  axis:'utility',  isReverse:true,  text:'積ん読になっている本・未完了の講座が手元に3冊（本）以上ありませんか？',hint:'積んでいるなら低く'                                          },
+    { id:'b2',  axis:'utility',  isReverse:false, text:'この本（講座）でしか得られない知識・スキルがありますか？',               hint:'他の無料リソースで代替できるなら低く'                         },
+    { id:'b3',  axis:'utility',  isReverse:false, text:'今すぐ読む・学習する具体的な時間を確保できますか？',                     hint:'購入後すぐ着手できる？'                                      },
+    { id:'b4',  axis:'utility',  isReverse:false, text:'今の自分のレベル・ニーズにぴったり合った内容ですか？',                   hint:'難しすぎ/易しすぎなら低く'                                   },
+    { id:'b5',  axis:'emotion',  isReverse:false, text:'この本（講座）を完読・完走した後の自分の変化がリアルに想像できますか？', hint:'ゴールが見えているなら高く'                                  },
+    { id:'b6',  axis:'emotion',  isReverse:true,  text:'「いつか読もう」「気が向いたら」という購入ではないですか？',             hint:'明確な目的なしに買うのは危険'                                },
+    { id:'b7',  axis:'emotion',  isReverse:false, text:'著者・プラットフォーム・レビューを確認して、信頼できると判断しましたか？',hint:'信頼性が高いなら高く'                                        },
+    { id:'b8',  axis:'utility',  isReverse:true,  text:'SNSで「バズっている本」「インフルエンサー推薦」というだけで買おうとしていませんか？',hint:'自分に必要かで判断を'                            },
+    { id:'b9',  axis:'finance',  isReverse:false, text:'図書館・試し読み・無料版では補えない理由がありますか？',                 hint:'無料で済むなら低く'                                          },
+    { id:'b10', axis:'finance',  isReverse:false, text:'金額に見合った投資リターン（収入増・時間短縮・QOL向上）を期待できますか？',hint:'ROIが見えるなら高く'                                      },
+  ],
+
+  /* ===== インテリア・日用品 ===== */
+  interior: [
+    { id:'i1',  axis:'utility',  isReverse:false, text:'今の生活で明確に「これがないと不便」という状況が続いていますか？',       hint:'本当に必要なら高く'                                          },
+    { id:'i2',  axis:'utility',  isReverse:true,  text:'今持っているもので代用・修繕して対処できませんか？',                     hint:'代用できるなら低く'                                          },
+    { id:'i3',  axis:'utility',  isReverse:false, text:'サイズ・寸法・素材を実測・確認して、今の部屋にぴったり合うことを確かめましたか？',hint:'サイズ確認済みなら高く'                            },
+    { id:'i4',  axis:'utility',  isReverse:true,  text:'「模様替えしたい気分」「なんとなくオシャレに見えた」だけの衝動ではないですか？',hint:'実用目的があるなら高く'                              },
+    { id:'i5',  axis:'utility',  isReverse:true,  text:'捨てる手間（粗大ゴミ・解体）がかかる古いアイテムが既にある場合、それを処分する計画は立てていますか？',hint:'処分計画なしに増やすのは危険' },
+    { id:'i6',  axis:'emotion',  isReverse:false, text:'5年後もこのデザインに飽きていないと思えますか？',                       hint:'トレンドものなら低く'                                        },
+    { id:'i7',  axis:'emotion',  isReverse:false, text:'実物・レビュー動画を十分に確認して、品質・使い心地に納得していますか？', hint:'実物未確認なら低め'                                          },
+    { id:'i8',  axis:'emotion',  isReverse:true,  text:'過去に「なんとなく買ったインテリア」がデッドストックになった経験がありませんか？',hint:'同じ失敗パターンなら低く'                          },
+    { id:'i9',  axis:'finance',  isReverse:false, text:'今月の家計・固定費を差し引いた自由支出の中に収まりますか？',             hint:'家計を圧迫するなら低く'                                      },
+    { id:'i10', axis:'finance',  isReverse:false, text:'ニトリ・無印・100均など安価な代替品では満たせない理由がありますか？',   hint:'安価で代替できるなら低く'                                    },
+  ],
+};
+
+/* ============================================================
+   計算ロジック
+============================================================ */
+
+/** スコア計算（0〜100点） */
+function calcScore(answers, categoryId, scoreWeights) {
+  const qs = ALL_QUESTIONS[categoryId];
+  const byAxis = { utility:[], emotion:[], finance:[] };
+
+  qs.forEach(q => {
+    let v = answers[q.id] ?? 5;
+    if (q.isReverse) v = 11 - v; // 1↔10 反転
+    byAxis[q.axis].push(v);
+  });
+
+  const avg = arr => arr.length ? arr.reduce((a,b)=>a+b,0)/arr.length : 5;
+  const raw =
+    avg(byAxis.utility) * scoreWeights.utility +
+    avg(byAxis.emotion) * scoreWeights.emotion +
+    avg(byAxis.finance) * scoreWeights.finance;
+
+  return Math.min(100, Math.round((raw / 10) * 100));
+}
+
+/** CPU計算 */
+function calcCPU(price, weeklyValue, yearsValue) {
+  if (!weeklyValue || !yearsValue) return null;
+  const totalUse = weeklyValue * 52 * yearsValue;
+  return { cpu: price / totalUse, totalUse, weeklyValue, yearsValue };
+}
+
+/** 判定 */
+function getVerdict(score) {
+  if (score >= 90) return {
+    label:'いますぐポチれ！', emoji:'🚀',
+    msg:'これは衝動買いじゃない、立派な自己投資だ。あなたの指はもうカートボタンの上にある。ためらう理由はどこにもない。今すぐポチれ！',
+    gradFrom:'#10b981', gradTo:'#059669',
+    textCls:'text-emerald-700', bgCls:'bg-emerald-50', borderCls:'border-emerald-300',
+  };
+  if (score >= 70) return {
+    label:'買ってヨシ！', emoji:'✅',
+    msg:'後悔する可能性は低い。財布と相談しながら今週中には決断しよう。きっと満足できる一品だ。',
+    gradFrom:'#3b82f6', gradTo:'#2563eb',
+    textCls:'text-blue-700', bgCls:'bg-blue-50', borderCls:'border-blue-300',
+  };
+  if (score >= 40) return {
+    label:'冷却期間を置こう', emoji:'⏳',
+    msg:'今すぐポチるのはちょっと待って。一旦カートに入れて3〜7日放置。それでもまだ欲しかったら、そのとき考えよう。',
+    gradFrom:'#f59e0b', gradTo:'#d97706',
+    textCls:'text-amber-700', bgCls:'bg-amber-50', borderCls:'border-amber-300',
+  };
+  return {
+    label:'絶対に買うな！', emoji:'🚫',
+    msg:'タンスの肥やし確定。どうせ数回使って埃をかぶる運命。今のあなたには買う理由が見当たらない。そのページを閉じてください。',
+    gradFrom:'#ef4444', gradTo:'#dc2626',
+    textCls:'text-red-700', bgCls:'bg-red-50', borderCls:'border-red-300',
+  };
+}
+
+/** フォーマット */
+function fmtCPU(v) {
+  if (v >= 10000) return `${(v/10000).toFixed(1)}万円`;
+  if (v >= 1000)  return `${Math.round(v).toLocaleString()}円`;
+  if (v >= 1)     return `${v.toFixed(0)}円`;
+  if (v >= 0.1)   return `${v.toFixed(2)}円`;
+  return `${(v*100).toFixed(1)}銭`;
+}
+function fmtN(n) { return Number(n).toLocaleString('ja-JP'); }
+
+/* ============================================================
+   共通UIパーツ
+============================================================ */
+
+function MiniHeader({ cat, useTypeLabel }) {
+  return (
+    <div className="flex items-center gap-3 mb-5">
+      <img src={POCHI_IMG} alt="ポチ" className="w-10 h-10 object-contain bg-transparent flex-shrink-0" />
+      <div>
+        <p className="text-[11px] text-gray-400 leading-none mb-0.5">ポチジャッジ</p>
+        <p className="text-sm font-bold text-gray-700 leading-none">
+          {cat.emoji} {cat.label}
+          {useTypeLabel && <span className="ml-2 text-gray-400 font-normal text-xs">· {useTypeLabel}</span>}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function StepBadge({ current, total }) {
+  return (
+    <p className="text-[11px] font-bold text-orange-500 tracking-widest uppercase mb-1">
+      STEP {current} / {total}
+    </p>
+  );
+}
+
+function NavButtons({ onBack, onNext, nextLabel='次へ →', disabled=false }) {
+  return (
+    <div className="flex gap-3 mt-5">
+      {onBack && (
+        <button onClick={onBack}
+          className="px-5 py-3.5 rounded-2xl border-2 border-gray-200 text-gray-600 font-semibold text-sm hover:border-gray-300 hover:bg-gray-50 transition-all active:scale-95">
+          ← 戻る
+        </button>
+      )}
+      <button onClick={onNext} disabled={disabled}
+        className={`flex-1 py-3.5 rounded-2xl font-bold text-base transition-all active:scale-95
+          ${disabled ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                     : 'bg-gradient-to-r from-orange-400 to-amber-500 text-white shadow-md hover:shadow-lg'}`}>
+        {nextLabel}
+      </button>
+    </div>
+  );
+}
+
+/* ============================================================
+   STEP 1 — カテゴリー選択
+============================================================ */
+function StepCategory({ onNext }) {
+  return (
+    <div className="anim-fadeup">
+      {/* ブランドヘッダー */}
+      <div className="flex flex-col items-center mb-8">
+        <img
+          src={POCHI_IMG}
+          alt="ポチジャッジのポチ"
+          className="w-56 md:w-64 h-auto mx-auto object-contain bg-transparent"
+          style={{ marginBottom:'-4px' }}
+        />
+        <h1 className="logo-font text-4xl text-amber-900"
+            style={{ textShadow:'2px 3px 0 rgba(180,100,20,.18),0 1px 0 rgba(255,255,255,.7)', letterSpacing:'.05em' }}>
+          ポチジャッジ
+        </h1>
+        <p className="logo-font text-base mt-1"
+           style={{ color:'#f97316', textShadow:'1px 1px 0 rgba(255,255,255,.8)', letterSpacing:'.08em' }}>
+          〜ポチる前診断〜
+        </p>
+        <p className="text-xs text-stone-400 mt-2 text-center max-w-[220px] leading-relaxed">
+          買い物を後悔しないための、あなただけの客観的診断
+        </p>
+      </div>
+
+      <StepBadge current={1} total={5} />
+      <h2 className="text-xl font-bold text-gray-800 mb-1">カテゴリーを選んでください</h2>
+      <p className="text-sm text-gray-400 mb-5">タップすると即次へ進みます ✨</p>
+
+      <div className="grid grid-cols-2 gap-2.5">
+        {CATEGORIES.map(cat => (
+          <button key={cat.id} onClick={() => onNext(cat.id)}
+            className="sel-btn card p-4 text-left rounded-2xl active:scale-95 hover:shadow-md">
+            <div className="text-2xl mb-1.5">{cat.emoji}</div>
+            <div className="font-bold text-gray-800 text-sm leading-tight">{cat.label}</div>
+            <div className="text-[11px] text-gray-400 mt-0.5 leading-tight">{cat.sub}</div>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================
+   STEP 2 — 用途選択（推し活のみ）
+============================================================ */
+function StepUseType({ category, onNext, onBack }) {
+  const cat = CATEGORIES.find(c => c.id === category);
+  return (
+    <div className="anim-fadeup">
+      <MiniHeader cat={cat} />
+      <StepBadge current={2} total={5} />
+      <h2 className="text-xl font-bold text-gray-800 mb-1">用途を教えてください</h2>
+      <p className="text-sm text-gray-400 mb-5">タップすると即次へ進みます ✨</p>
+
+      <div className="flex flex-col gap-3 mb-4">
+        {USE_TYPES.map(ut => (
+          <button key={ut.id} onClick={() => onNext(ut.id)}
+            className="sel-btn card p-5 text-left rounded-2xl active:scale-95 hover:shadow-md">
+            <div className="flex items-start gap-4">
+              <span className="text-3xl leading-none mt-0.5">{ut.icon}</span>
+              <div>
+                <div className="font-bold text-gray-800 text-base">{ut.label}</div>
+                <div className="text-sm text-gray-500 mt-0.5">{ut.desc}</div>
+                <div className="text-xs text-gray-400 mt-1">
+                  {ut.requiresCpu ? '→ CPU計算あり' : '→ CPU計算なし'}
+                </div>
+              </div>
+            </div>
+          </button>
+        ))}
+      </div>
+
+      <button onClick={onBack}
+        className="w-full px-5 py-3 rounded-2xl border-2 border-gray-200 text-gray-500 font-semibold text-sm hover:bg-gray-50 transition-all active:scale-95">
+        ← カテゴリー選択に戻る
+      </button>
+    </div>
+  );
+}
+
+/* ============================================================
+   STEP 3 — 価格入力
+============================================================ */
+function StepPrice({ category, useTypeId, totalSteps, stepNum, onNext, onBack }) {
+  const [raw, setRaw] = useState('');
+  const cat = CATEGORIES.find(c => c.id === category);
+  const ut  = USE_TYPES.find(u => u.id === useTypeId);
+  const num = parseInt(raw.replace(/,/g, ''), 10) || 0;
+
+  const badge = (() => {
+    if (!num) return null;
+    if (num < 1000)   return { text:'🤏 プチプラ',        cls:'text-emerald-600' };
+    if (num < 5000)   return { text:'💰 手頃な価格帯',     cls:'text-blue-600'    };
+    if (num < 30000)  return { text:'💳 そこそこの出費',   cls:'text-amber-600'   };
+    if (num < 100000) return { text:'😅 かなりの出費',     cls:'text-orange-600'  };
+    return                   { text:'🏦 ローン案件かも…',  cls:'text-red-600'     };
+  })();
+
+  // requiresCpu の確定値
+  const requiresCpu = category === 'hobby'
+    ? USE_TYPES.find(u => u.id === useTypeId)?.requiresCpu
+    : CATEGORIES.find(c => c.id === category)?.requiresCpu;
+
+  return (
+    <div className="anim-fadeup">
+      <MiniHeader cat={cat} useTypeLabel={ut ? `${ut.icon} ${ut.label}` : null} />
+      <StepBadge current={stepNum} total={totalSteps} />
+      <h2 className="text-xl font-bold text-gray-800 mb-1">お値段はいくらですか？</h2>
+      <p className="text-sm text-gray-400 mb-5">コスト計算に使います</p>
+
+      <div className="card p-5 mb-1">
+        <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">価格（円）</label>
+        <div className="relative">
+          <span className="absolute left-4 top-1/2 -translate-y-1/2 text-xl font-bold text-gray-300 select-none">¥</span>
+          <input
+            type="tel" inputMode="numeric"
+            value={num ? num.toLocaleString('ja-JP') : ''}
+            onChange={e => setRaw(e.target.value.replace(/[^0-9]/g, ''))}
+            placeholder="例：12,800"
+            className="w-full pl-10 pr-4 py-4 text-2xl font-bold text-gray-800 bg-gray-50 border-2 border-gray-200 rounded-xl focus:outline-none focus:border-orange-400 focus:bg-orange-50 transition-all text-right placeholder:text-gray-300 placeholder:text-lg"
+          />
+        </div>
+        {badge && <p className={`text-sm font-semibold text-center mt-3 anim-fadeup ${badge.cls}`}>{badge.text}</p>}
+      </div>
+
+      <NavButtons
+        onBack={onBack}
+        onNext={() => num > 0 && onNext(num)}
+        nextLabel={requiresCpu ? '次へ（使用データ入力）→' : '診断スタート！'}
+        disabled={num <= 0}
+      />
+    </div>
+  );
+}
+
+/* ============================================================
+   STEP 4 — 使用データ入力（requiresCpu=trueのみ）
+============================================================ */
+function StepUsageData({ category, useTypeId, price, totalSteps, stepNum, onNext, onBack }) {
+  const cat = CATEGORIES.find(c => c.id === category);
+  const ut  = USE_TYPES.find(u => u.id === useTypeId);
+
+  const [weeklyIdx, setWeeklyIdx] = useState(null);
+  const [yearsIdx,  setYearsIdx]  = useState(null);
+
+  const weekly   = weeklyIdx !== null ? WEEKLY_OPTIONS[weeklyIdx] : null;
+  const years    = yearsIdx  !== null ? YEARS_OPTIONS[yearsIdx]   : null;
+  const bothDone = weekly !== null && years !== null;
+  const preview  = bothDone ? calcCPU(price, weekly.value, years.value) : null;
+
+  return (
+    <div className="anim-fadeup">
+      <MiniHeader cat={cat} useTypeLabel={ut ? `${ut.icon} ${ut.label}` : null} />
+      <StepBadge current={stepNum} total={totalSteps} />
+      <h2 className="text-xl font-bold text-gray-800 mb-1">使用頻度と年数を教えてください</h2>
+      <p className="text-sm text-gray-400 mb-5">1回あたりのコスト計算に使います</p>
+
+      <div className="flex items-start gap-3 bg-purple-50 border border-purple-100 rounded-2xl p-4 mb-5">
+        <span className="text-xl flex-shrink-0">💡</span>
+        <p className="text-sm text-purple-700 leading-relaxed">
+          ここで選んだ数値が<strong>そのまま</strong>コスト計算に使われます。現実的な見積もりで答えてください。
+        </p>
+      </div>
+
+      {/* 週の使用回数 */}
+      <div className="card p-5 mb-3">
+        <p className="text-sm font-bold text-gray-700 mb-1">📅 週に何回くらい使いますか？</p>
+        <p className="text-xs text-gray-400 mb-3">使わない週もある場合は少なめに</p>
+        <div className="grid grid-cols-1 gap-2">
+          {WEEKLY_OPTIONS.map((opt, i) => (
+            <button key={i} onClick={() => setWeeklyIdx(i)}
+              className={`flex items-center justify-between px-4 py-3 rounded-xl border-2 text-sm font-semibold transition-all active:scale-95
+                ${weeklyIdx === i ? 'border-orange-400 bg-orange-50 text-orange-700' : 'border-gray-200 bg-white text-gray-700 hover:border-orange-200 hover:bg-orange-50'}`}>
+              <span>{opt.label}</span>
+              <span className="text-xs text-gray-400">（週{opt.value < 1 ? opt.value.toFixed(2) : opt.value}回）</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 使用年数 */}
+      <div className="card p-5 mb-3">
+        <p className="text-sm font-bold text-gray-700 mb-1">📆 何年くらい使い続ける想定ですか？</p>
+        <p className="text-xs text-gray-400 mb-3">飽きっぽい方は短めに見積もって</p>
+        <div className="grid grid-cols-2 gap-2">
+          {YEARS_OPTIONS.map((opt, i) => (
+            <button key={i} onClick={() => setYearsIdx(i)}
+              className={`px-4 py-3 rounded-xl border-2 text-sm font-semibold text-center transition-all active:scale-95
+                ${yearsIdx === i ? 'border-orange-400 bg-orange-50 text-orange-700' : 'border-gray-200 bg-white text-gray-700 hover:border-orange-200 hover:bg-orange-50'}`}>
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* プレビュー */}
+      {preview && (
+        <div className="bg-gradient-to-r from-purple-50 to-indigo-50 border border-purple-100 rounded-2xl p-4 mb-2 anim-fadeup">
+          <p className="text-xs text-purple-500 font-semibold text-center mb-1">📊 コストプレビュー</p>
+          <p className="text-xs text-gray-400 text-center mb-1">
+            ¥{fmtN(price)} ÷ ({weekly.value}回/週 × 52週 × {years.value}年) = 総{fmtN(Math.round(preview.totalUse))}回
+          </p>
+          <p className="text-2xl font-black text-purple-700 text-center">{fmtCPU(preview.cpu)}</p>
+          <p className="text-xs text-gray-500 text-center mt-0.5">1回使うのにかかるコスト</p>
+        </div>
+      )}
+
+      <NavButtons
+        onBack={onBack}
+        onNext={() => bothDone && onNext({ weeklyValue:weekly.value, weeklyLabel:weekly.label, yearsValue:years.value, yearsLabel:years.label })}
+        nextLabel="診断スタート！"
+        disabled={!bothDone}
+      />
+    </div>
+  );
+}
+
+/* ============================================================
+   STEP 5 — 心理テスト（各カテゴリー10問）
+============================================================ */
+function StepQuestions({ category, totalSteps, stepNum, onComplete, onBack }) {
+  const cat   = CATEGORIES.find(c => c.id === category);
+  const qs    = ALL_QUESTIONS[category];
+  const total = qs.length;
+
+  const [answers, setAnswers] = useState({});
+  const [current, setCurrent] = useState(0);
+  const [animKey, setAnimKey] = useState(0);
+
+  const q   = qs[current];
+  const val = answers[q.id] ?? 5;
+
+  const setVal = useCallback(v => setAnswers(prev => ({ ...prev, [q.id]: v })), [q.id]);
+
+  const goNext = () => {
+    const filled = { ...answers, [q.id]: val };
+    if (current < total - 1) {
+      setAnswers(filled); setAnimKey(k=>k+1); setCurrent(c=>c+1);
+    } else {
+      onComplete(filled);
+    }
+  };
+  const goPrev = () => {
+    if (current === 0) { onBack(); return; }
+    setAnimKey(k=>k+1); setCurrent(c=>c-1);
+  };
+
+  const pct      = ((val-1)/9)*100;
+  const sliderBg = { background:`linear-gradient(to right,#f97316 0%,#fb923c ${pct}%,#e5e7eb ${pct}%,#e5e7eb 100%)` };
+  const valColor = val<=3?'#ef4444':val<=5?'#f59e0b':val<=7?'#84cc16':'#10b981';
+  const valEmoji = val<=2?'😞':val<=4?'🤔':val<=6?'😐':val<=8?'😊':'🤩';
+  const axisMap  = {
+    utility:{ label:'実用性',     cls:'bg-sky-100 text-sky-700'         },
+    emotion:{ label:'感情価値',   cls:'bg-pink-100 text-pink-700'       },
+    finance:{ label:'財務健全性', cls:'bg-emerald-100 text-emerald-700' },
+  };
+
+  return (
+    <div>
+      {/* ヘッダー */}
+      <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center gap-2">
+          <img src={POCHI_IMG} alt="ポチ" className="w-8 h-8 object-contain bg-transparent" />
+          <span className="text-xs text-gray-500 font-medium">{cat.emoji} {cat.label}</span>
+        </div>
+        <div className="flex items-baseline gap-1">
+          <span className="text-2xl font-black text-orange-500">{current+1}</span>
+          <span className="text-sm text-gray-400">/ {total}</span>
+        </div>
+      </div>
+
+      {/* プログレスバー */}
+      <div className="w-full h-1.5 bg-gray-100 rounded-full mb-5 overflow-hidden">
+        <div className="prog-fill h-full bg-gradient-to-r from-orange-400 to-amber-400 rounded-full"
+             style={{ width:`${Math.round((current/total)*100)}%` }} />
+      </div>
+
+      {/* 質問カード */}
+      <div key={animKey} className="card p-6 mb-4 anim-fadeup">
+        <div className="flex items-center gap-2 mb-3">
+          <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${axisMap[q.axis].cls}`}>
+            {axisMap[q.axis].label}
+          </span>
+          {q.isReverse && (
+            <span className="text-[10px] text-gray-400 bg-gray-100 px-2 py-0.5 rounded-full">逆スコア</span>
+          )}
+        </div>
+
+        <p className="text-base font-bold text-gray-800 leading-snug mb-1">Q{current+1}. {q.text}</p>
+        <p className="text-xs text-gray-400 mb-6">{q.hint}</p>
+
+        <div className="flex flex-col items-center mb-6">
+          <div className="text-5xl font-black" style={{ color:valColor }}>{val}</div>
+          <div className="text-2xl mt-1">{valEmoji}</div>
+        </div>
+
+        <input type="range" min={1} max={10} step={1} value={val}
+          onChange={e => setVal(Number(e.target.value))}
+          className="pochi-slider mb-1" style={sliderBg} />
+        <div className="flex justify-between text-[11px] text-gray-400 mt-1 mb-5">
+          <span className="max-w-[45%] leading-tight">
+            {q.isReverse ? '← よく当てはまる' : '← まったく違う'}
+          </span>
+          <span className="max-w-[45%] text-right leading-tight">
+            {q.isReverse ? 'まったく違う →' : 'まさにその通り →'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-10 gap-1">
+          {[1,2,3,4,5,6,7,8,9,10].map(n => (
+            <button key={n} onClick={() => setVal(n)}
+              className={`py-2 rounded-lg text-xs font-bold transition-all active:scale-90
+                ${val===n ? 'bg-orange-400 text-white shadow-sm' : 'bg-gray-100 text-gray-500 hover:bg-orange-100 hover:text-orange-700'}`}>
+              {n}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <NavButtons onBack={goPrev} onNext={goNext}
+        nextLabel={current < total-1 ? '次の質問 →' : '結果を見る 🎉'} />
+    </div>
+  );
+}
+
+/* ============================================================
+   STEP 6 — 結果画面
+============================================================ */
+function StepResult({ category, price, usageData, answers, onRetry }) {
+  const cat        = CATEGORIES.find(c => c.id === category);
+  const score      = calcScore(answers, category, cat.scoreWeights);
+  const verdict    = getVerdict(score);
+  const cpuData    = (usageData && usageData.requiresCpu)
+                       ? calcCPU(price, usageData.weeklyValue, usageData.yearsValue)
+                       : null;
+
+  // スコアカウントアップ
+  const [disp, setDisp] = useState(0);
+  useEffect(() => {
+    let cur = 0;
+    const inc = Math.max(1, Math.ceil(score/40));
+    const t = setInterval(() => {
+      cur += inc;
+      if (cur >= score) { cur = score; clearInterval(t); }
+      setDisp(cur);
+    }, 22);
+    return () => clearInterval(t);
+  }, [score]);
+
+  // ゲージ
+  const R = 42, circ = 2*Math.PI*R;
+  const off = circ * (1 - disp/100);
+
+  // 冷静換算
+  const coffee = Math.floor(price/700);
+  const lunch  = Math.floor(price/1500);
+
+  // 軸別スコア
+  const qs = ALL_QUESTIONS[category];
+  const byAxis = { utility:[], emotion:[], finance:[] };
+  qs.forEach(q => {
+    let v = answers[q.id] ?? 5;
+    if (q.isReverse) v = 11 - v;
+    byAxis[q.axis].push(v);
+  });
+  const avg   = arr => arr.length ? arr.reduce((a,b)=>a+b,0)/arr.length : 5;
+  const bd    = { utility:avg(byAxis.utility), emotion:avg(byAxis.emotion), finance:avg(byAxis.finance) };
+  const [showBd, setShowBd] = useState(false);
+
+  // Xシェアテキスト
+  const cpuLine = cpuData
+    ? `👉 1回使うのにかかるコスト：${fmtCPU(cpuData.cpu)}！`
+    : `👉 スタバのフラペチーノ約${coffee}杯分の我慢！`;
+  const shareText =
+    `【ポチジャッジ🐶】\n¥${fmtN(price)}の買い物を診断した結果…\n判定：「${verdict.label}」（${score}点）\n${cpuLine}\nみんなもポチる前に診断してみて！\n#ポチジャッジ #買い物診断`;
+  const tweetUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText)}`;
+
+  return (
+    <div className="anim-fadeup">
+
+      {/* ヘッダー */}
+      <div className="flex flex-col items-center mb-6">
+        <img src={POCHI_IMG} alt="ポチ" className="w-16 h-16 object-contain bg-transparent mb-2" />
+        <h1 className="text-lg font-black text-gray-800">ポチジャッジ 診断結果</h1>
+        <p className="text-xs text-gray-400 mt-0.5">{cat.emoji} {cat.label}　·　¥{fmtN(price)}</p>
+      </div>
+
+      {/* ① スコア＋判定 */}
+      <div className={`card p-6 mb-4 border-2 ${verdict.borderCls} relative overflow-hidden`}>
+        <div className="absolute -top-12 -right-12 w-44 h-44 rounded-full opacity-[0.06]"
+             style={{ background:`radial-gradient(circle,${verdict.gradFrom},${verdict.gradTo})` }} />
+        <p className="text-center text-[11px] font-semibold text-gray-400 tracking-widest uppercase mb-4">TOTAL SCORE</p>
+
+        <div className="flex flex-col items-center mb-5">
+          <div className="relative w-36 h-36">
+            <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
+              <circle cx="50" cy="50" r={R} fill="none" stroke="#f3f4f6" strokeWidth="8"/>
+              <circle cx="50" cy="50" r={R} fill="none"
+                stroke={`url(#vg)`} strokeWidth="8" strokeLinecap="round"
+                strokeDasharray={circ} strokeDashoffset={off} className="gauge-arc"/>
+              <defs>
+                <linearGradient id="vg" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%"   stopColor={verdict.gradFrom}/>
+                  <stop offset="100%" stopColor={verdict.gradTo}/>
+                </linearGradient>
+              </defs>
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center">
+              <span className="text-4xl font-black text-gray-800">{disp}</span>
+              <span className="text-xs text-gray-400">/ 100点</span>
+            </div>
+          </div>
+        </div>
+
+        <div className={`${verdict.bgCls} rounded-2xl p-4 anim-stamp`}>
+          <div className="flex items-center justify-center gap-2 mb-2">
+            <span className="text-2xl">{verdict.emoji}</span>
+            <span className={`text-xl font-black ${verdict.textCls}`}>{verdict.label}</span>
+          </div>
+          <p className="text-sm text-gray-600 text-center leading-relaxed">{verdict.msg}</p>
+        </div>
+      </div>
+
+      {/* ② 限界費用（requiresCpu=trueのみ） */}
+      {cpuData && (
+        <div className="card p-5 mb-4">
+          <div className="flex items-center gap-2 mb-3">
+            <span className="text-xl">💡</span>
+            <h3 className="font-bold text-gray-700 text-sm">限界費用（1回あたりのコスト）</h3>
+          </div>
+          <div className="bg-gradient-to-br from-purple-50 to-indigo-50 rounded-2xl p-5 border border-purple-100 text-center mb-3">
+            <p className="text-xs text-gray-400 mb-1">
+              ¥{fmtN(price)} ÷ ({cpuData.weeklyValue}回/週 × 52週 × {cpuData.yearsValue}年)
+            </p>
+            <p className="text-xs text-gray-400 mb-2">＝ 総 {fmtN(Math.round(cpuData.totalUse))} 回の使用</p>
+            <p className="text-3xl font-black text-purple-700 mb-0.5">{fmtCPU(cpuData.cpu)}</p>
+            <p className="text-sm text-gray-500">1回使うのにかかるコスト</p>
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-center mb-3">
+            {[
+              { label:'週の使用回数', val:`${cpuData.weeklyValue}回/週` },
+              { label:'想定使用年数', val:`${cpuData.yearsValue}年` },
+              { label:'総使用回数',   val:`${fmtN(Math.round(cpuData.totalUse))}回` },
+            ].map(d => (
+              <div key={d.label} className="bg-gray-50 rounded-xl p-2.5">
+                <p className="text-[10px] text-gray-400 leading-tight mb-1">{d.label}</p>
+                <p className="text-sm font-bold text-gray-700">{d.val}</p>
+              </div>
+            ))}
+          </div>
+          {usageData && (
+            <div className="bg-gray-50 rounded-xl px-4 py-2.5 text-xs text-gray-500">
+              <span className="font-semibold text-gray-600">あなたの回答：</span>
+              「{usageData.weeklyLabel}」で「{usageData.yearsLabel}」使う想定
+            </div>
+          )}
+          <p className="text-xs text-center mt-3 font-medium text-gray-600">
+            {cpuData.cpu < 10  ? '🎉 コスパ最強！1回あたりめちゃ安い' :
+             cpuData.cpu < 100 ? '👍 コスパ良好。十分な投資価値あり' :
+             cpuData.cpu < 500 ? '😐 使い込まないと高くつくかも' :
+                                 '⚠️ 1回あたりのコストが高め。本当に使う？'}
+          </p>
+        </div>
+      )}
+
+      {/* ③ 冷静になれ換算（全員） */}
+      <div className="card p-5 mb-4">
+        <div className="flex items-center gap-2 mb-3">
+          <span className="text-xl">🧘</span>
+          <h3 className="font-bold text-gray-700 text-sm">冷静になれ換算</h3>
+        </div>
+        <p className="text-sm text-gray-500 mb-3">
+          あなたが買おうとしている <span className="font-bold text-gray-800">¥{fmtN(price)}</span> は…
+        </p>
+        <div className="space-y-2 mb-3">
+          <div className="flex items-center gap-3 bg-amber-50 rounded-xl px-4 py-3">
+            <span className="text-2xl">☕️</span>
+            <div>
+              <p className="text-xs text-gray-500">スタバのフラペチーノ（700円想定）</p>
+              <p className="text-xl font-black text-amber-700">約 {fmtN(coffee)} 杯分</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 bg-orange-50 rounded-xl px-4 py-3">
+            <span className="text-2xl">🍽️</span>
+            <div>
+              <p className="text-xs text-gray-500">ちょっといい贅沢ランチ（1,500円想定）</p>
+              <p className="text-xl font-black text-orange-700">約 {fmtN(lunch)} 回分</p>
+            </div>
+          </div>
+        </div>
+        <p className="text-xs text-gray-500 text-center">
+          これだけの楽しみを我慢してでも、今すぐ手に入れたいですか？
+        </p>
+      </div>
+
+      {/* ④ 軸別スコア詳細 */}
+      <div className="card p-5 mb-4">
+        <button onClick={() => setShowBd(b=>!b)}
+          className="w-full flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span>📊</span>
+            <span className="font-bold text-gray-700 text-sm">軸別スコア詳細</span>
+          </div>
+          <span className="text-gray-400 text-sm">{showBd ? '▲ 閉じる' : '▼ 開く'}</span>
+        </button>
+        {showBd && (
+          <div className="mt-4 space-y-3 anim-fadeup">
+            {[
+              { key:'utility', label:'実用性',     icon:'⚙️', cls:'bg-sky-500'     },
+              { key:'emotion', label:'感情価値',   icon:'❤️', cls:'bg-pink-500'    },
+              { key:'finance', label:'財務健全性', icon:'💰', cls:'bg-emerald-500' },
+            ].map(ax => (
+              <div key={ax.key}>
+                <div className="flex justify-between items-center mb-1">
+                  <span className="text-xs font-semibold text-gray-600">{ax.icon} {ax.label}</span>
+                  <span className="text-xs font-bold text-gray-700">{bd[ax.key].toFixed(1)} / 10</span>
+                </div>
+                <div className="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
+                  <div className={`h-full ${ax.cls} rounded-full prog-fill`}
+                       style={{ width:`${(bd[ax.key]/10)*100}%` }} />
+                </div>
+              </div>
+            ))}
+            <p className="text-[10px] text-gray-400 pt-1">
+              ※「{cat.label}」カテゴリーの重みづけで算出（逆スコア補正済）
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* ⑤ ポチからの最後のアドバイス */}
+      <div className="relative rounded-3xl overflow-hidden mb-4"
+           style={{ background:'linear-gradient(135deg,#fff7ed 0%,#fef3c7 50%,#fde8d8 100%)' }}>
+        <div className="absolute top-3 right-3 w-16 h-16 rounded-full opacity-20"
+             style={{ background:'radial-gradient(circle,#f97316,transparent)' }} />
+        <div className="absolute bottom-2 left-2 w-10 h-10 rounded-full opacity-15"
+             style={{ background:'radial-gradient(circle,#f59e0b,transparent)' }} />
+        <div className="p-5 relative">
+          <div className="flex items-center gap-2 mb-3">
+            <span className="text-xl">🐶</span>
+            <h3 className="font-black text-amber-800 text-sm tracking-wide">ポチからの最後のアドバイス</h3>
+          </div>
+          <div className="pl-4 border-l-4 border-orange-300">
+            <p className="text-sm text-amber-900 leading-relaxed font-medium">
+              もしあなたがこの診断結果を見て、
+              <span className="font-bold text-orange-600">「なんだよ、納得いかないな」「それでも欲しいのに」</span>
+              と反発する気持ちが芽生えたなら……
+            </p>
+            <p className="text-sm text-amber-900 leading-relaxed font-medium mt-2">
+              あなたの心はもう決まっています。
+              <span className="font-black text-orange-500 text-base">迷わずポチりましょう！</span>
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* ⑥ Xシェアボタン */}
+      <a href={tweetUrl} target="_blank" rel="noopener noreferrer"
+        className="flex items-center justify-center gap-2.5 w-full py-4 rounded-2xl font-bold text-base text-white shadow-md hover:shadow-lg transition-all active:scale-95 mb-3"
+        style={{ background:'linear-gradient(135deg,#0f172a 0%,#1e293b 100%)' }}>
+        <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.738l7.737-8.835L2.033 2.25H8.7l4.253 5.622 5.291-5.622zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
+        </svg>
+        結果をXでシェアする
+      </a>
+
+      {/* ⑦ やり直し */}
+      <button onClick={onRetry}
+        className="w-full py-4 rounded-2xl font-bold text-base bg-gradient-to-r from-orange-400 to-amber-500 text-white shadow-md hover:shadow-lg transition-all active:scale-95 mb-4">
+        🔄 別の商品を診断する
+      </button>
+
+      {/* 免責事項 */}
+      <div className="bg-gray-50 rounded-2xl p-4 mb-2">
+        <p className="text-[11px] text-gray-400 leading-relaxed text-center">
+          ※免責事項：本アプリの診断結果はあくまで目安・エンターテイメントを目的としたものであり、特定の商品の購入や見送りを強制・推奨するものではありません。最終的な購買決定はご自身の判断と責任で行ってください。
+        </p>
+      </div>
+      <p className="text-center text-[11px] text-gray-300 pb-6">
+        ポチジャッジ 〜ポチる前診断〜 © 2026
+      </p>
+    </div>
+  );
+}
+
+/* ============================================================
+   メインアプリ — State管理・画面遷移
+============================================================ */
+function App() {
+  const [step,      setStep]      = useState('category');
+  const [catId,     setCatId]     = useState(null);
+  const [useTypeId, setUseTypeId] = useState(null); // 推し活のみ
+  const [price,     setPrice]     = useState(null);
+  const [usageData, setUsageData] = useState(null); // { weeklyValue, weeklyLabel, yearsValue, yearsLabel, requiresCpu }
+  const [answers,   setAnswers]   = useState(null);
+
+  const reset = () => {
+    setStep('category'); setCatId(null); setUseTypeId(null);
+    setPrice(null); setUsageData(null); setAnswers(null);
+  };
+
+  /* requiresCpu の確定 */
+  const getRequiresCpu = (cId, utId) => {
+    const cat = CATEGORIES.find(c => c.id === cId);
+    if (cat.requiresCpu !== null) return cat.requiresCpu;       // 推し活以外は固定
+    return USE_TYPES.find(u => u.id === utId)?.requiresCpu ?? false; // 推し活は用途依存
+  };
+
+  /* Step数の計算（画面上の "STEP X / Y" 表示） */
+  const getTotalSteps = (cId) => {
+    const cat = CATEGORIES.find(c => c.id === cId);
+    if (!cat) return 5;
+    // 用途選択あり(+1) + CPU入力あり(+1) = base4 + options
+    // base: カテゴリ(1) + 価格(1) + 質問(1) + 結果(1) = 4
+    // + 用途選択 = +1 (hobby のみ)
+    // + CPU入力 = +1 (requiresCpu=true の場合)
+    let total = 4;
+    if (cat.hasUseType) total++;
+    // hobbyはuseTypeId確定後にrequiresCpuが決まるので最大値で表示
+    if (cat.requiresCpu === true || (cat.hasUseType && useTypeId && getRequiresCpu(cId, useTypeId))) total++;
+    return total;
+  };
+
+  /* ---------- 遷移ハンドラ ---------- */
+
+  const handleCategorySelect = (cId) => {
+    setCatId(cId);
+    const cat = CATEGORIES.find(c => c.id === cId);
+    if (cat.hasUseType) {
+      setStep('usetype');
+    } else {
+      setUseTypeId(null);
+      setStep('price');
+    }
+  };
+
+  const handleUseTypeSelect = (utId) => {
+    setUseTypeId(utId);
+    setStep('price');
+  };
+
+  const handlePriceNext = (p) => {
+    setPrice(p);
+    const rc = getRequiresCpu(catId, useTypeId);
+    setStep(rc ? 'usage' : 'questions');
+  };
+
+  const handleUsageNext = (data) => {
+    const rc = getRequiresCpu(catId, useTypeId);
+    setUsageData({ ...data, requiresCpu: rc });
+    setStep('questions');
+  };
+
+  const handleQuestionsComplete = (ans) => {
+    setAnswers(ans);
+    setStep('result');
+  };
+
+  /* ---------- 戻るハンドラ ---------- */
+  const backFromPrice = () => {
+    const cat = CATEGORIES.find(c => c.id === catId);
+    setStep(cat.hasUseType ? 'usetype' : 'category');
+  };
+  const backFromUsage = () => setStep('price');
+  const backFromQuestions = () => {
+    const rc = getRequiresCpu(catId, useTypeId);
+    setStep(rc ? 'usage' : 'price');
+  };
+
+  /* ---------- STEP番号 ---------- */
+  const cat        = catId ? CATEGORIES.find(c => c.id === catId) : null;
+  const totalSteps = catId ? getTotalSteps(catId) : 5;
+  const priceStep  = cat?.hasUseType ? 3 : 2;
+  const usageStep  = priceStep + 1;
+  const rcForStep  = catId ? getRequiresCpu(catId, useTypeId) : false;
+  const qStep      = rcForStep ? usageStep + 1 : priceStep + 1;
+
+  return (
+    <div className="w-full max-w-sm mx-auto min-h-screen py-8 px-1">
+
+      {step === 'category' && (
+        <StepCategory onNext={handleCategorySelect} />
+      )}
+
+      {step === 'usetype' && (
+        <StepUseType
+          category={catId}
+          onNext={handleUseTypeSelect}
+          onBack={() => setStep('category')}
+        />
+      )}
+
+      {step === 'price' && (
+        <StepPrice
+          category={catId}
+          useTypeId={useTypeId}
+          totalSteps={totalSteps}
+          stepNum={priceStep}
+          onNext={handlePriceNext}
+          onBack={backFromPrice}
+        />
+      )}
+
+      {step === 'usage' && (
+        <StepUsageData
+          category={catId}
+          useTypeId={useTypeId}
+          price={price}
+          totalSteps={totalSteps}
+          stepNum={usageStep}
+          onNext={handleUsageNext}
+          onBack={backFromUsage}
+        />
+      )}
+
+      {step === 'questions' && (
+        <StepQuestions
+          category={catId}
+          totalSteps={totalSteps}
+          stepNum={qStep}
+          onComplete={handleQuestionsComplete}
+          onBack={backFromQuestions}
+        />
+      )}
+
+      {step === 'result' && (
+        <StepResult
+          category={catId}
+          price={price}
+          usageData={usageData}
+          answers={answers}
+          onRetry={reset}
+        />
+      )}
+
+    </div>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
+</script>
+</body>
+</html>
